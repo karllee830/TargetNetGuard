@@ -1,0 +1,11 @@
+{
+  "protectedNetworks": [
+    "203.0.113.0/24",
+    "2001:db8::/32"
+  ],
+  "interfaces": ["en0", "en1"],
+  "trustedRouters": [
+    { "ipv4": "192.0.2.1", "mac": "02:00:00:00:00:01", "ipv6": "fe80::1" }
+  ],
+  "surge": { "enabled": false }
+}

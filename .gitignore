@@ -1,0 +1,12 @@
+# Build output
+.build/
+.swiftpm/
+
+# Real deployment values (gateways, MAC addresses, network lists)
+*.local.json
+*.local
+
+# Local notes
+CLAUDE.local.md
+
+.DS_Store
