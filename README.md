@@ -8,7 +8,7 @@ It has two independent parts:
 
 | Part | Where it runs | Allows the protected networks only via |
 |---|---|---|
-| [`router/`](router) | OpenWrt router running ShellCrash (Clash) | Clash (TCP redirect or the TUN interface) |
+| [`router/`](router) | OpenWrt router running ShellCrash (Clash) — both `fw4`/nftables and `fw3`/iptables | Clash (TPROXY, TCP redirect, or the TUN interface) |
 | [`macos/`](macos) | macOS, as a launchd daemon using PF | a trusted router (verified by gateway IP **and** MAC), and optionally the Surge enhanced-mode tunnel |
 
 Both are fail-closed: the blocking rules exist on their own, and exceptions are
@@ -18,21 +18,31 @@ added on top only while the trusted path is verified.
 
 ### Router
 
-[`router/target-net-guard.sh`](router/target-net-guard.sh) inserts one rule per
-network into `FORWARD` (LAN clients) and `OUTPUT` (the router itself):
+Supports both OpenWrt firewall generations, independent of whether Clash is running:
+
+- **OpenWrt `fw4` / nftables** ([`router/target-net-guard-fw4.sh`](router/target-net-guard-fw4.sh)):
+  generates `/etc/nftables.d/90-target-net-guard.nft`, loaded natively inside
+  `table inet fw4` on every boot and `fw4 reload`. It registers `forward` and
+  `output` filter chains at `priority -5` (ahead of `fw4`'s `flow_offloading`
+  and default chains) that reject traffic to the protected sets unless it
+  leaves via `utun` (or `lo` on `output` for local TPROXY rerouting).
+- **OpenWrt `fw3` / iptables** ([`router/target-net-guard.sh`](router/target-net-guard.sh)):
+  inserts one rule per network into `FORWARD` (LAN clients) and `OUTPUT` (the
+  router itself), registered as a UCI firewall include:
 
 ```sh
 iptables -I FORWARD 1 -d <network> ! -o utun -m comment --comment target-net-guard -j REJECT
 ```
 
-- TCP that Clash redirects is addressed to the local listener, so it never
-  matches.
-- TUN traffic leaves through `utun` and is accepted.
-- Anything else heading for a protected network — Clash stopped, or a `DIRECT`
-  rule — is rejected.
+In both modes:
 
-The script is registered as a firewall include, so it is reapplied on every
-firewall start or reload. It does not depend on Clash running.
+- TPROXY and TCP-redirect traffic is delivered to the local Clash listener, so
+  it never matches `FORWARD`.
+- TUN traffic leaves through `utun` and is accepted.
+- Clash's proxied outbound connects to the proxy server IP, not the protected
+  networks.
+- Anything else heading for a protected network — Clash stopped, crashed, or a
+  `DIRECT` rule — is rejected.
 
 ### macOS
 
@@ -106,6 +116,9 @@ rule changes. Keep the list in sync with the macOS config.
 Check a file without changing any rule:
 
 ```sh
+# OpenWrt fw4 (nftables)
+NETWORKS_FILE=networks.local sh target-net-guard-fw4.sh --check
+# OpenWrt fw3 (iptables)
 NETWORKS_FILE=networks.local sh target-net-guard.sh --check
 ```
 
@@ -147,13 +160,14 @@ sudo '/Library/Application Support/TargetNetGuard/uninstall.sh'
 ### Router
 
 Copy the `router/` directory and your networks file to the router, then on the
-router:
+router (`install.sh` auto-detects `fw4` vs `fw3`, or pass `--fw4` / `--fw3`):
 
 ```sh
 sh install.sh networks.local
 ```
 
-Uninstall with `sh /data/target-net-guard-uninstall.sh`.
+Uninstall with `sh /etc/target-net-guard/uninstall.sh` (`fw4`) or
+`sh /data/target-net-guard-uninstall.sh` (`fw3`).
 
 ## Development
 
