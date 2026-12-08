@@ -34,6 +34,14 @@ Supports both OpenWrt firewall generations, independent of whether Clash is runn
 iptables -I FORWARD 1 -d <network> ! -o utun -m comment --comment target-net-guard -j REJECT
 ```
 
+- **Optional domain-level `dnsmasq` guard** ([`router/dnsmasq-guard.sh`](router/dnsmasq-guard.sh)):
+  when a domains file is supplied, writes a marked block of `local=/<domain>/`
+  rules into `/etc/dnsmasq.conf` (validated with `dnsmasq --test` before
+  restarting `dnsmasq`). Clients routed through ShellCrash have port 53
+  redirected to Clash (`:1053`) and bypass `dnsmasq`; when Clash is stopped or
+  a LAN device bypasses Clash (e.g. via MAC filtering), `dnsmasq` returns
+  `NXDOMAIN` for those domains without affecting unrelated CDN-hosted sites.
+
 In both modes:
 
 - TPROXY and TCP-redirect traffic is delivered to the local Clash listener, so
@@ -159,15 +167,19 @@ sudo '/Library/Application Support/TargetNetGuard/uninstall.sh'
 
 ### Router
 
-Copy the `router/` directory and your networks file to the router, then on the
-router (`install.sh` auto-detects `fw4` vs `fw3`, or pass `--fw4` / `--fw3`):
+Copy the `router/` directory and your networks file (plus an optional domains
+file — see [`router/domains.example`](router/domains.example)) to the router,
+then on the router (`install.sh` auto-detects `fw4` vs `fw3`, or pass `--fw4` /
+`--fw3`):
 
 ```sh
-sh install.sh networks.local
+sh install.sh networks.local                 # IP firewall rules only
+sh install.sh networks.local domains.local   # IP rules + dnsmasq domain blocks
 ```
 
 Uninstall with `sh /etc/target-net-guard/uninstall.sh` (`fw4`) or
-`sh /data/target-net-guard-uninstall.sh` (`fw3`).
+`sh /data/target-net-guard-uninstall.sh` (`fw3`). Both also remove any managed
+`dnsmasq` block.
 
 ## Development
 

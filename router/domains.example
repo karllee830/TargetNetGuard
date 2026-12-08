@@ -1,0 +1,5 @@
+# One domain per line (blocks the domain and all subdomains via dnsmasq
+# `local=/domain/` when traffic bypasses Clash or Clash is stopped).
+# Only list target-specific domains; avoid shared third-party SaaS/CDN domains
+# (such as sentry.io or intercom.io) that unrelated apps rely on.
+example.com

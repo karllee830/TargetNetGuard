@@ -1,7 +1,11 @@
 #!/bin/sh
-# Remove the router guard and all of its firewall rules. This lifts the
-# protection.
+# Remove the router guard, any dnsmasq domain blocks, and all of its firewall
+# rules. This lifts the protection.
 set -eu
+
+if [ -x /data/target-net-guard-dnsmasq.sh ]; then
+    /data/target-net-guard-dnsmasq.sh --remove || true
+fi
 
 uci -q delete firewall.target_net_guard || true
 uci commit firewall
@@ -15,5 +19,7 @@ for tool in iptables ip6tables; do
     done
 done
 
-rm -f /data/target-net-guard.sh /data/target-net-guard.networks /data/target-net-guard-uninstall.sh
+rm -f /data/target-net-guard.sh /data/target-net-guard.networks \
+      /data/target-net-guard-uninstall.sh /data/target-net-guard-dnsmasq.sh \
+      /data/target-net-guard.domains
 echo 'Router guard removed.'
