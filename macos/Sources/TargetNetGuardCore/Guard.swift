@@ -133,7 +133,8 @@ public final class Guard {
         let lookup = { parseARP(run("/usr/sbin/arp", ["-n", "-i", iface, gateway]).output, gateway: gateway, interface: iface) }
         let mac = lookup()
         if !mac.isEmpty { return mac }
-        _ = run("/sbin/ping", ["-c", "1", "-W", "300", "-q", "-b", iface, gateway])
+        // -t caps the wait at one second when the gateway does not answer.
+        _ = run("/sbin/ping", ["-c", "1", "-W", "300", "-t", "1", "-q", "-b", iface, gateway])
         return lookup()
     }
 

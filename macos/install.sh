@@ -39,20 +39,36 @@ chmod 700 "$prev"
 # Keep what is installed now, for rollback.
 had_binary=''
 had_plist=''
-for f in target-net-guard config.json blocked.pf launchd.plist; do
+for f in target-net-guard config.json blocked.pf uninstall.sh launchd.plist; do
     rm -f "$prev/$f"
 done
 if [ -f "$base/target-net-guard" ]; then
     cp -p "$base/target-net-guard" "$prev/target-net-guard"
     had_binary=1
 fi
-for f in config.json blocked.pf; do
+for f in config.json blocked.pf uninstall.sh; do
     if [ -f "$base/$f" ]; then cp -p "$base/$f" "$prev/$f"; fi
 done
 if [ -f "$plist" ]; then
     cp -p "$plist" "$prev/launchd.plist"
     had_plist=1
 fi
+
+# `launchctl bootout` returns before the job has exited (our daemon still
+# loads its block-only rules on SIGTERM), and bootstrapping a label that is
+# still present fails. Wait until the job is gone.
+stop_service() {
+    launchctl bootout "system/$1" 2>/dev/null || true
+    i=0
+    while launchctl print "system/$1" >/dev/null 2>&1; do
+        if [ $i -ge 100 ]; then
+            echo "Timed out waiting for $1 to stop." >&2
+            return 1
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
 
 # Older installs that run the same program under another label. Stopping them
 # first leaves their block-only rules loaded until the new daemon is healthy.
@@ -64,11 +80,11 @@ for f in /Library/LaunchDaemons/*.plist; do
     [ "$program" = "$base/target-net-guard" ] || continue
     old=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$f")
     echo "Stopping older install: $old"
-    launchctl bootout "system/$old" 2>/dev/null || true
+    stop_service "$old"
     legacy_labels="$legacy_labels $old"
     legacy_plists="$legacy_plists $f"
 done
-launchctl bootout "system/$label" 2>/dev/null || true
+stop_service "$label"
 
 # Waits up to 30 seconds for the running daemon to report healthy.
 wait_healthy() {
@@ -85,20 +101,20 @@ wait_healthy() {
 
 rollback() {
     echo 'Restoring the previous install.' >&2
-    launchctl bootout "system/$label" 2>/dev/null || true
+    stop_service "$label" || return 1
     cp -p "$prev/target-net-guard" "$base/target-net-guard"
-    for f in config.json blocked.pf; do
+    for f in config.json blocked.pf uninstall.sh; do
         if [ -f "$prev/$f" ]; then cp -p "$prev/$f" "$base/$f"; else rm -f "$base/$f"; fi
     done
     rm -f "$base/status.json"
     if [ -n "$had_plist" ]; then
         cp -p "$prev/launchd.plist" "$plist"
-        launchctl bootstrap system "$plist"
+        launchctl bootstrap system "$plist" || echo "Could not start $label." >&2
     else
         rm -f "$plist"
     fi
     for f in $legacy_plists; do
-        launchctl bootstrap system "$f"
+        launchctl bootstrap system "$f" || echo "Could not start $f." >&2
     done
     if ! wait_healthy; then
         echo 'The previous install did not report healthy either; the block-only rules stay loaded.' >&2
@@ -140,10 +156,8 @@ chmod 644 "$plist"
 plutil -lint "$plist" >/dev/null
 
 rm -f "$base/status.json"
-launchctl bootstrap system "$plist"
-
-if ! wait_healthy; then
-    echo 'The new daemon did not report healthy within 30 seconds.' >&2
+if ! launchctl bootstrap system "$plist" || ! wait_healthy; then
+    echo 'The new daemon did not start or did not report healthy within 30 seconds.' >&2
     if [ -f "$base/status.json" ]; then cat "$base/status.json" >&2; fi
     if [ -n "$had_binary" ]; then
         rollback || true

@@ -18,7 +18,8 @@ set -eu
 NETWORKS_FILE=${NETWORKS_FILE:-/data/target-net-guard.networks}
 TUN_IFACE=${TUN_IFACE:-utun}
 TAG=target-net-guard
-SCRATCH=tng-normalize
+# Per-run name, so overlapping runs do not flush each other's scratch chain.
+SCRATCH="tng-n-$$"
 
 networks=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' "$NETWORKS_FILE" | grep -v '^$' || true)
 if [ -z "$networks" ]; then
@@ -50,6 +51,14 @@ normalize() {
             *) [ "$family" = 4 ] || continue ;;
         esac
         count=$((count + 1))
+        # Require address/prefix: iptables would resolve a bare host name via DNS.
+        case $net in
+            */*) ;;
+            *)
+                echo "$TAG: not a network (missing /prefix): $net" >&2
+                return 1
+                ;;
+        esac
         if ! "$tool" -w 5 -A "$SCRATCH" -d "$net" -j RETURN 2>/dev/null; then
             echo "$TAG: invalid network: $net" >&2
             return 1
