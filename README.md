@@ -27,11 +27,14 @@ Supports both OpenWrt firewall generations, independent of whether Clash is runn
   and default chains) that reject traffic to the protected sets unless it
   leaves via `utun` (or `lo` on `output` for local TPROXY rerouting).
 - **OpenWrt `fw3` / iptables** ([`router/target-net-guard.sh`](router/target-net-guard.sh)):
-  inserts one rule per network into `FORWARD` (LAN clients) and `OUTPUT` (the
-  router itself), registered as a UCI firewall include:
+  inserts rules per network into `FORWARD` (LAN clients) and `OUTPUT` (the
+  router itself, allowing `-o lo` ahead of `REJECT` for local TPROXY rerouting),
+  registered as a UCI firewall include:
 
 ```sh
 iptables -I FORWARD 1 -d <network> ! -o utun -m comment --comment target-net-guard -j REJECT
+iptables -I OUTPUT  1 -d <network> ! -o utun -m comment --comment target-net-guard -j REJECT
+iptables -I OUTPUT  1 -d <network>   -o lo   -m comment --comment target-net-guard -j ACCEPT
 ```
 
 - **Optional domain-level `dnsmasq` guard** ([`router/dnsmasq-guard.sh`](router/dnsmasq-guard.sh)):

@@ -1,11 +1,13 @@
 #!/bin/sh
 # Reject direct egress to the protected networks, from the router itself
 # (OUTPUT) and from LAN clients (FORWARD), unless the packet leaves through
-# the Clash TUN interface.
+# the Clash TUN interface (or `lo` on OUTPUT for local TPROXY rerouting).
 #
-# Clash-redirected TCP is addressed to the local listener and never matches;
-# TUN traffic leaves via $TUN_IFACE and is accepted. When Clash is stopped, or
-# a rule sends traffic DIRECT, packets head for the WAN and are rejected.
+# TPROXY and TCP-redirect traffic from LAN clients is delivered to the local
+# listener and never enters FORWARD; router-originated TPROXY traffic is
+# policy-routed via `lo` into PREROUTING; TUN traffic leaves via $TUN_IFACE.
+# When Clash is stopped, or a rule sends traffic DIRECT, packets head for the
+# WAN and are rejected.
 #
 # Idempotent, so it can run on every firewall reload. New rules are added
 # before stale ones are removed, leaving no gap.
@@ -80,11 +82,26 @@ apply() {
     tool=$1
     wanted=$2
     for net in $wanted; do
-        for chain in FORWARD OUTPUT; do
-            if ! "$tool" -w 5 -C "$chain" -d "$net" ! -o "$TUN_IFACE" -m comment --comment "$TAG" -j REJECT 2>/dev/null; then
-                "$tool" -w 5 -I "$chain" 1 -d "$net" ! -o "$TUN_IFACE" -m comment --comment "$TAG" -j REJECT
+        if ! "$tool" -w 5 -C FORWARD -d "$net" ! -o "$TUN_IFACE" -m comment --comment "$TAG" -j REJECT 2>/dev/null; then
+            "$tool" -w 5 -I FORWARD 1 -d "$net" ! -o "$TUN_IFACE" -m comment --comment "$TAG" -j REJECT
+        fi
+        # Insert REJECT before the `lo` ACCEPT exception so there is never a
+        # fail-open window, then ensure `-o lo -j ACCEPT` precedes REJECT so
+        # local TPROXY policy-routed packets (`fwmark -> dev lo`) reach PREROUTING.
+        if ! "$tool" -w 5 -C OUTPUT -d "$net" ! -o "$TUN_IFACE" -m comment --comment "$TAG" -j REJECT 2>/dev/null; then
+            "$tool" -w 5 -I OUTPUT 1 -d "$net" ! -o "$TUN_IFACE" -m comment --comment "$TAG" -j REJECT
+        fi
+        if ! "$tool" -w 5 -C OUTPUT -d "$net" -o lo -m comment --comment "$TAG" -j ACCEPT 2>/dev/null; then
+            "$tool" -w 5 -I OUTPUT 1 -d "$net" -o lo -m comment --comment "$TAG" -j ACCEPT
+        else
+            # Repair ordering if REJECT ever ended up ahead of `-o lo -j ACCEPT`.
+            lo_ln=$("$tool" -w 5 -S OUTPUT | awk -v d=" -d $net " -v t=" --comment $TAG " 'index($0, d) && index($0, t) && / -o lo / && / -j ACCEPT$/ {print NR; exit}')
+            rj_ln=$("$tool" -w 5 -S OUTPUT | awk -v d=" -d $net " -v t=" --comment $TAG " 'index($0, d) && index($0, t) && / -j REJECT/ {print NR; exit}')
+            if [ -n "$lo_ln" ] && [ -n "$rj_ln" ] && [ "$lo_ln" -gt "$rj_ln" ]; then
+                "$tool" -w 5 -D OUTPUT -d "$net" -o lo -m comment --comment "$TAG" -j ACCEPT
+                "$tool" -w 5 -I OUTPUT 1 -d "$net" -o lo -m comment --comment "$TAG" -j ACCEPT
             fi
-        done
+        fi
     done
 
     # Drop tagged rules whose destination is no longer listed.
